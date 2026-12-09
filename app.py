@@ -392,7 +392,6 @@ if not api_key:
   st.warning(txt["api_missing"])
   st.stop()
 
-# Render visual greeting (kept out of API contents so history starts with 'user')
 with st.chat_message("assistant"):
   st.markdown(txt["welcome"])
 
@@ -429,7 +428,7 @@ if prompt := st.chat_input(txt["placeholder"]):
     with st.spinner("..."):
       try:
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=contents,
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
@@ -446,7 +445,7 @@ if prompt := st.chat_input(txt["placeholder"]):
         if parsed.mode == "sheet" and parsed.sheet:
           st.session_state.latest_sheet = parsed.sheet
       except errors.APIError as e:
-        st.session_state.messages.pop()  # remove failed user turn
+        st.session_state.messages.pop()
         st.error(f"Gemini API Error ({e.code}): {e.message}")
       except Exception as e:
         st.session_state.messages.pop()
