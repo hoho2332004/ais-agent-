@@ -2,7 +2,7 @@ import html
 import os
 from typing import Literal, Optional
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, Field
 import streamlit as st
 import streamlit.components.v1 as components
@@ -370,7 +370,9 @@ with st.sidebar:
       "🌐 Language / Langue / اللغة", ["English", "Français", "العربية"]
   )
   default_key = st.secrets.get("GEMINI_API_KEY", os.getenv("GEMINI_API_KEY", ""))
-  api_key = st.text_input("Gemini API Key", value=default_key, type="password")
+  api_key = st.text_input(
+      "Gemini API Key", value=default_key, type="password"
+  ).strip()
   if st.button(UI_TEXT[lang]["reset_btn"], use_container_width=True):
     st.session_state.messages = []
     st.session_state.latest_sheet = None
@@ -390,9 +392,9 @@ if not api_key:
   st.warning(txt["api_missing"])
   st.stop()
 
-# Display initial welcome message if chat is empty
-if not st.session_state.messages:
-  st.session_state.messages.append({"role": "model", "text": txt["welcome"]})
+# Render visual greeting (kept out of API contents so history starts with 'user')
+with st.chat_message("assistant"):
+  st.markdown(txt["welcome"])
 
 for msg in st.session_state.messages:
   with st.chat_message("assistant" if msg["role"] == "model" else "user"):
@@ -425,23 +427,30 @@ if prompt := st.chat_input(txt["placeholder"]):
   client = genai.Client(api_key=api_key)
   with st.chat_message("assistant"):
     with st.spinner("..."):
-      response = client.models.generate_content(
-          model="gemini-2.5-flash",
-          contents=contents,
-          config=types.GenerateContentConfig(
-              system_instruction=system_instruction,
-              response_mime_type="application/json",
-              response_schema=AgentTurn,
-              temperature=0.6,
-          ),
-      )
-      parsed = AgentTurn.model_validate_json(response.text)
-      st.markdown(parsed.reply)
-      st.session_state.messages.append(
-          {"role": "model", "text": parsed.reply}
-      )
-      if parsed.mode == "sheet" and parsed.sheet:
-        st.session_state.latest_sheet = parsed.sheet
+      try:
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                response_mime_type="application/json",
+                response_schema=AgentTurn,
+                temperature=0.6,
+            ),
+        )
+        parsed = AgentTurn.model_validate_json(response.text)
+        st.markdown(parsed.reply)
+        st.session_state.messages.append(
+            {"role": "model", "text": parsed.reply}
+        )
+        if parsed.mode == "sheet" and parsed.sheet:
+          st.session_state.latest_sheet = parsed.sheet
+      except errors.APIError as e:
+        st.session_state.messages.pop()  # remove failed user turn
+        st.error(f"Gemini API Error ({e.code}): {e.message}")
+      except Exception as e:
+        st.session_state.messages.pop()
+        st.error(f"Unexpected Error: {e}")
 
 # --- Render Generated Session Sheet + Export Controls ---
 if st.session_state.latest_sheet:
@@ -462,7 +471,6 @@ if st.session_state.latest_sheet:
         use_container_width=True,
     )
   with col2:
-    # Print button triggers browser print dialog on the rendered iframe
     components.html(
         f"""
             <button onclick="window.parent.print()" style="
@@ -475,9 +483,7 @@ if st.session_state.latest_sheet:
         height=48,
     )
 
-  # In-App Visual Preview
   components.html(sheet_html, height=720, scrolling=True)
 
-  # One-Click Copyable Markdown Block (built-in copy icon in top-right corner)
   with st.expander("📋 Copy Markdown / Plain Text"):
     st.code(sheet_md, language="markdown")
